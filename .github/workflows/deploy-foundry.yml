@@ -19,6 +19,7 @@ env:
   CODE_PATH: 'aiInfrastructure/'
   DESCRIPTION: 'ai-foundry-infra'
   AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+  RESOURCE_GROUP: 'rg-itt-dev'
 
 jobs:
   deploy:
@@ -43,7 +44,7 @@ jobs:
       - name: Deploy Bicep Template
         run: |
           az deployment group create \
-            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
             --template-file "${{ env.CODE_PATH }}main.bicep" \
             --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
             --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
@@ -51,6 +52,6 @@ jobs:
       - name: Show Deployment Outputs
         run: |
           az deployment group show \
-            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
             --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}" \
             --query "properties.outputs"
