@@ -38,3 +38,22 @@ Write-Host "AZURE_SUBSCRIPTION_ID: $SUBSCRIPTION_ID"
 # AZURE_TENANT_ID:       7c10e4ef-1eb3-403a-9af7-c0aae38648ef
 # AZURE_SUBSCRIPTION_ID: 13861d34-77db-4873-b5a2-66af5dcbc679
 
+$RG_NAME         = "rg-itt-dev"
+$IDENTITY_NAME   = "id-github-itt-foundry-poc"
+
+# Delete the mismatched credential
+az identity federated-credential delete `
+  --name "github-dev-deploy" `
+  --identity-name $IDENTITY_NAME `
+  --resource-group $RG_NAME `
+  --yes
+
+# Recreate with the exact subject from your error log
+az identity federated-credential create `
+  --name "github-dev-deploy" `
+  --identity-name $IDENTITY_NAME `
+  --resource-group $RG_NAME `
+  --issuer "https://token.actions.githubusercontent.com" `
+  --subject "repo:AdnanShariqueXoriant@369411022/itt-foundry-iac-poc@1497734474:environment:development" `
+  --audience "api://AzureADTokenExchange"
+

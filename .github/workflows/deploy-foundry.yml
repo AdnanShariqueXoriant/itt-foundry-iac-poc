@@ -46,17 +46,17 @@ jobs:
             --name rg-itt-ai-${{ github.event.inputs.environment }} \
             --location ${{ env.AZURE_LOCATION }}
 
-      - name: Deploy Bicep Template
-        run: |
-          az deployment group create \
-            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
-            --template-file "${{ env.CODE_PATH }}main.bicep" \
-            --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
-            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
+      # - name: Deploy Bicep Template
+      #   run: |
+      #     az deployment group create \
+      #       --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+      #       --template-file "${{ env.CODE_PATH }}main.bicep" \
+      #       --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
+      #       --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
 
-      - name: Show Deployment Outputs
-        run: |
-          az deployment group show \
-            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
-            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}" \
-            --query "properties.outputs"
+      # - name: Show Deployment Outputs
+      #   run: |
+      #     az deployment group show \
+      #       --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+      #       --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}" \
+      #       --query "properties.outputs"
