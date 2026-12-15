@@ -1,0 +1,40 @@
+$SUBSCRIPTION_ID = "13861d34-77db-4873-b5a2-66af5dcbc679"
+$RG_NAME         = "rg-itt-dev"
+$LOCATION        = "eastus"
+$IDENTITY_NAME   = "id-github-itt-foundry-poc"
+$GITHUB_REPO     = "AdnanShariqueXoriant/itt-foundry-iac-poc"
+
+az account set --subscription $SUBSCRIPTION_ID
+
+# 1. Create the User-Assigned Managed Identity
+$identity = az identity create `
+  --name $IDENTITY_NAME `
+  --resource-group $RG_NAME `
+  --location $LOCATION | ConvertFrom-Json
+
+# 2. Add the GitHub OIDC Federated Credential
+az identity federated-credential create `
+  --name "github-dev-deploy" `
+  --identity-name $IDENTITY_NAME `
+  --resource-group $RG_NAME `
+  --issuer "https://token.actions.githubusercontent.com" `
+  --subject "repo:${GITHUB_REPO}:environment:development" `
+  --audience "api://AzureADTokenExchange"
+
+# 3. Assign Contributor role on the Resource Group
+$rgId = az group show --name $RG_NAME --query id -o tsv
+az role assignment create `
+  --assignee-object-id $identity.principalId `
+  --assignee-principal-type ServicePrincipal `
+  --role "Contributor" `
+  --scope $rgId
+
+# 4. Print the 3 values you need for GitHub Secrets
+Write-Host "AZURE_CLIENT_ID:       $($identity.clientId)"
+Write-Host "AZURE_TENANT_ID:       $($identity.tenantId)"
+Write-Host "AZURE_SUBSCRIPTION_ID: $SUBSCRIPTION_ID"
+
+# AZURE_CLIENT_ID:       ca9caa33-2b9d-44ac-bc3d-765ce0199117
+# AZURE_TENANT_ID:       7c10e4ef-1eb3-403a-9af7-c0aae38648ef
+# AZURE_SUBSCRIPTION_ID: 13861d34-77db-4873-b5a2-66af5dcbc679
+

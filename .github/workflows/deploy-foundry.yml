@@ -1,0 +1,62 @@
+name: Deploy Microsoft Foundry Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select the environment to deploy"
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  CODE_PATH: 'aiInfrastructure/'
+  DESCRIPTION: 'ai-foundry-infra'
+  AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+
+jobs:
+  deploy:
+    name: Deploy Bicep Template to Azure
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Ensure latest Bicep CLI
+        run: az bicep upgrade
+
+      - name: Create Resource Group if it doesn't exist
+        run: |
+          az group create \
+            --name rg-itt-ai-${{ github.event.inputs.environment }} \
+            --location ${{ env.AZURE_LOCATION }}
+
+      - name: Deploy Bicep Template
+        run: |
+          az deployment group create \
+            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+            --template-file "${{ env.CODE_PATH }}main.bicep" \
+            --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
+            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
+
+      - name: Show Deployment Outputs
+        run: |
+          az deployment group show \
+            --resource-group rg-itt-ai-${{ github.event.inputs.environment }} \
+            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}" \
+            --query "properties.outputs"

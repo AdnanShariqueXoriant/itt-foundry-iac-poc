@@ -1,0 +1,24 @@
+using './main.bicep'
+
+param aiFoundryName = 'itt-foundry-dev'
+param location = 'eastus'
+param disableLocalAuth = false
+
+param openAiDeployments = [
+  {
+    model: {
+      name: 'gpt-4.1'
+      format: 'OpenAI'
+      version: '2025-04-14'
+    }
+    sku: {
+      name: 'GlobalStandard'
+      capacity: 10
+    }
+  }
+]
+
+param tags = {
+  environment: 'development'
+  managedBy: 'github-actions-bicep'
+}
