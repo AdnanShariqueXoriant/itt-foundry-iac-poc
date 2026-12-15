@@ -40,11 +40,11 @@ jobs:
       - name: Ensure latest Bicep CLI
         run: az bicep upgrade
 
-      - name: Create Resource Group if it doesn't exist
-        run: |
-          az group create \
-            --name rg-itt-ai-${{ github.event.inputs.environment }} \
-            --location ${{ env.AZURE_LOCATION }}
+      # - name: Create Resource Group if it doesn't exist
+      #   run: |
+      #     az group create \
+      #       --name rg-itt-ai-${{ github.event.inputs.environment }} \
+      #       --location ${{ env.AZURE_LOCATION }}
 
       # - name: Deploy Bicep Template
       #   run: |
