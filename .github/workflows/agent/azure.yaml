@@ -1,0 +1,22 @@
+name: itt-hr-hosted-agent
+
+services:
+  project:
+    host: azure.ai.project
+    endpoint: ${FOUNDRY_PROJECT_ENDPOINT}
+
+  hr-policy-assistant:
+    host: azure.ai.agent
+    kind: hosted
+    name: hr-policy-assistant
+    displayName: HR Policy & Benefits Assistant
+    description: Answers employee questions strictly from the company HR Policy Handbook.
+    project: src/hr-assistant
+    language: python
+    startupCommand: python main.py
+    uses:
+      - project
+    env:
+      PYTHONNOUSERSITE: "1"
+      FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT}
+      AZURE_AI_MODEL_DEPLOYMENT_NAME: ${AZURE_AI_MODEL_DEPLOYMENT_NAME}
