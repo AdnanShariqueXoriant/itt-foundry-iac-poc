@@ -25,9 +25,11 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     outputs:
       azure_location: ${{ steps.discover.outputs.azure_location }}
+      foundry_name: ${{ steps.discover.outputs.foundry_name }}
+      project_name: ${{ steps.discover.outputs.project_name }}
       foundry_project_endpoint: ${{ steps.discover.outputs.foundry_project_endpoint }}
-      azure_ai_project_id: ${{ steps.discover.outputs.azure_ai_project_id }}
       azure_ai_model_deployment_name: ${{ steps.discover.outputs.azure_ai_model_deployment_name }}
+      agent_env_lines: ${{ steps.agent_meta.outputs.agent_env_lines }}
 
     steps:
       - name: Checkout repository
@@ -88,9 +90,11 @@ jobs:
           fi
 
           echo "azure_location=$LOCATION" >> "$GITHUB_OUTPUT"
+          echo "foundry_name=$FOUNDRY_NAME" >> "$GITHUB_OUTPUT"
+          echo "project_name=$PROJECT_NAME" >> "$GITHUB_OUTPUT"
           echo "foundry_project_endpoint=$PROJECT_ENDPOINT" >> "$GITHUB_OUTPUT"
-          echo "azure_ai_project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
           echo "azure_ai_model_deployment_name=$MODEL_NAME" >> "$GITHUB_OUTPUT"
+          echo "AZURE_AI_PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
 
           echo "Discovered Location:         $LOCATION"
           echo "Discovered Foundry Endpoint: $PROJECT_ENDPOINT"
@@ -111,12 +115,30 @@ jobs:
           azd env set AZURE_TENANT_ID "${{ secrets.AZURE_TENANT_ID }}"
           azd env set AZURE_LOCATION "${{ steps.discover.outputs.azure_location }}"
           azd env set FOUNDRY_PROJECT_ENDPOINT "${{ steps.discover.outputs.foundry_project_endpoint }}"
-          azd env set AZURE_AI_PROJECT_ID "${{ steps.discover.outputs.azure_ai_project_id }}"
+          azd env set AZURE_AI_PROJECT_ID "${{ env.AZURE_AI_PROJECT_ID }}"
           azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "${{ steps.discover.outputs.azure_ai_model_deployment_name }}"
 
       - name: Deploy Hosted Agent
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
         run: azd deploy --no-prompt
+
+      - name: Capture deployed agent metadata
+        id: agent_meta
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        run: |
+          set -euo pipefail
+          AGENT_ENV_LINES=$(azd env get-values \
+            | grep -vF "${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
+            | grep -vF "${{ secrets.AZURE_TENANT_ID }}" \
+            | grep -vE '^(AZURE_ENV_NAME|AZURE_LOCATION|FOUNDRY_PROJECT_ENDPOINT|AZURE_AI_PROJECT_ID|AZURE_AI_MODEL_DEPLOYMENT_NAME)=' \
+            || true)
+          echo "Captured deployed agent env values:"
+          echo "$AGENT_ENV_LINES"
+          {
+            echo "agent_env_lines<<AGENT_EOF"
+            echo "$AGENT_ENV_LINES"
+            echo "AGENT_EOF"
+          } >> "$GITHUB_OUTPUT"
 
   smoke-test:
     name: 2. Smoke-Test Hosted Agent
@@ -148,6 +170,8 @@ jobs:
 
       - name: Configure azd environment
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        env:
+          AGENT_ENV_LINES: ${{ needs.deploy-agent.outputs.agent_env_lines }}
         run: |
           set -euo pipefail
           azd env select "$AZD_ENV_NAME" || azd env new "$AZD_ENV_NAME" --no-prompt
@@ -155,8 +179,14 @@ jobs:
           azd env set AZURE_TENANT_ID "${{ secrets.AZURE_TENANT_ID }}"
           azd env set AZURE_LOCATION "${{ needs.deploy-agent.outputs.azure_location }}"
           azd env set FOUNDRY_PROJECT_ENDPOINT "${{ needs.deploy-agent.outputs.foundry_project_endpoint }}"
-          azd env set AZURE_AI_PROJECT_ID "${{ needs.deploy-agent.outputs.azure_ai_project_id }}"
+          azd env set AZURE_AI_PROJECT_ID "/subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourceGroups/${{ env.RESOURCE_GROUP }}/providers/Microsoft.CognitiveServices/accounts/${{ needs.deploy-agent.outputs.foundry_name }}/projects/${{ needs.deploy-agent.outputs.project_name }}"
           azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "${{ needs.deploy-agent.outputs.azure_ai_model_deployment_name }}"
+          while IFS='=' read -r key val; do
+            [ -z "$key" ] && continue
+            val="${val%\"}"
+            val="${val#\"}"
+            azd env set "$key" "$val"
+          done <<< "$AGENT_ENV_LINES"
 
       - name: Show Hosted Agent Status
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
