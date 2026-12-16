@@ -51,13 +51,17 @@ jobs:
             --query "[?kind=='AIServices'] | [0].name" -o tsv)
 
           if [ -z "$EXISTING_FOUNDRY" ]; then
-            echo "No Foundry resource found in ${{ env.RESOURCE_GROUP }}. Proceeding with Bicep deployment."
+            SUFFIX=$(shuf -i 1000000-9999999 -n 1)
+            echo "No Foundry resource found. Generated new suffix: $SUFFIX"
+            echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event.inputs.force_deploy }}" = "true" ]; then
-            echo "Foundry resource '$EXISTING_FOUNDRY' exists, but force_deploy=true. Proceeding with Bicep deployment."
+            SUFFIX="${EXISTING_FOUNDRY##*-}"
+            echo "Foundry '$EXISTING_FOUNDRY' exists and force_deploy=true. Reusing suffix: $SUFFIX"
+            echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Foundry resource '$EXISTING_FOUNDRY' already exists in ${{ env.RESOURCE_GROUP }}. Skipping Bicep deployment."
+            echo "Foundry '$EXISTING_FOUNDRY' already exists. Skipping Bicep deployment."
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -72,6 +76,7 @@ jobs:
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --template-file "${{ env.CODE_PATH }}main.bicep" \
             --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
+            --parameters suffix="${{ steps.check_infra.outputs.suffix }}" \
             --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
 
       - name: Show Deployment Outputs

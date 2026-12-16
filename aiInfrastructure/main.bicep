@@ -2,7 +2,7 @@
 param aiFoundryName string
 
 @description('Azure region for deployment')
-param location string = 'eastus2'
+param location string = 'eastus'
 
 @description('Whether to disable local auth')
 param disableLocalAuth bool = false
@@ -14,7 +14,9 @@ param openAiDeployments array = []
 param tags object = {}
 
 // 7-character unique suffix derived from the target Resource Group ID
-var suffix = substring(uniqueString(resourceGroup().id), 0, 7)
+@description('7-digit suffix passed from GitHub Actions')
+param suffix string
+
 var uniqueFoundryName = '${aiFoundryName}-${suffix}'
 var uniqueProjectName = '${uniqueFoundryName}-proj'
 
