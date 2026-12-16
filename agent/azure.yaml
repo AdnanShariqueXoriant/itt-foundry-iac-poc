@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
 name: itt-hr-hosted-agent
 
 services:
@@ -13,7 +14,13 @@ services:
     description: Answers employee questions strictly from the company HR Policy Handbook.
     project: src/hr-assistant
     language: python
-    startupCommand: python main.py
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+      dependencyResolution: remote_build
+    protocols:
+      - protocol: responses
+        version: 2.0.0
     uses:
       - project
     env:
