@@ -1,4 +1,5 @@
 name: Deploy Microsoft Foundry Infrastructure
+run-name: "Deploy Microsoft Foundry Infrastructure [${{ inputs.environment }}]"
 
 on:
   workflow_dispatch:
@@ -10,6 +11,7 @@ on:
         type: choice
         options:
           - development
+          - test
       force_deploy:
         description: "Force Bicep deployment even if Foundry already exists"
         required: false
@@ -23,13 +25,15 @@ permissions:
 env:
   CODE_PATH: 'aiInfrastructure/'
   DESCRIPTION: 'ai-foundry-infra'
-  RESOURCE_GROUP: 'rg-itt-dev'
 
 jobs:
   deploy:
-    name: Deploy Bicep Template to Azure
+    name: Deploy Bicep Template (${{ inputs.environment }})
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      RESOURCE_GROUP: ${{ (inputs.environment == 'test' && 'rg-itt-test') || 'rg-itt-dev' }}
 
     steps:
       - name: Checkout code
@@ -46,22 +50,25 @@ jobs:
         id: check_infra
         run: |
           set -euo pipefail
+          echo "Target Environment:    ${{ inputs.environment }}"
+          echo "Target Resource Group: ${{ env.RESOURCE_GROUP }}"
+
           EXISTING_FOUNDRY=$(az cognitiveservices account list \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --query "[?kind=='AIServices'] | [0].name" -o tsv)
 
           if [ -z "$EXISTING_FOUNDRY" ]; then
             SUFFIX=$(shuf -i 1000000-9999999 -n 1)
-            echo "No Foundry resource found. Generated new suffix: $SUFFIX"
+            echo "No Foundry resource found in ${{ env.RESOURCE_GROUP }}. Generated new suffix: $SUFFIX"
             echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.inputs.force_deploy }}" = "true" ]; then
+          elif [ "${{ inputs.force_deploy }}" = "true" ]; then
             SUFFIX="${EXISTING_FOUNDRY##*-}"
             echo "Foundry '$EXISTING_FOUNDRY' exists and force_deploy=true. Reusing suffix: $SUFFIX"
             echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Foundry '$EXISTING_FOUNDRY' already exists. Skipping Bicep deployment."
+            echo "Foundry '$EXISTING_FOUNDRY' already exists in ${{ env.RESOURCE_GROUP }}. Skipping Bicep deployment."
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -77,13 +84,13 @@ jobs:
           az deployment group create \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --template-file "${{ env.CODE_PATH }}main.bicep" \
-            --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
-            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
+            --parameters "${{ env.CODE_PATH }}${{ inputs.environment }}.main.bicepparam" \
+            --name "${{ env.DESCRIPTION }}-${{ inputs.environment }}"
 
       - name: Show Deployment Outputs
         if: steps.check_infra.outputs.should_deploy == 'true'
         run: |
           az deployment group show \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
-            --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}" \
+            --name "${{ env.DESCRIPTION }}-${{ inputs.environment }}" \
             --query "properties.outputs"

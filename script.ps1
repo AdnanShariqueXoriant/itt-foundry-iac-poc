@@ -99,3 +99,52 @@ az role assignment create `
   --role "Foundry User" `
   --scope $rgId
 
+--------------------------------------
+
+$SubscriptionId = "13861d34-77db-4873-b5a2-66af5dcbc679"
+$ResourceGroup  = "rg-itt-test"
+$IdentityName   = "id-github-itt-foundry-test"
+
+az account set --subscription $SubscriptionId
+
+# Auto-detect the location of rg-itt-test
+$Location = az group show --name $ResourceGroup --query location -o tsv
+$rgId     = az group show --name $ResourceGroup --query id -o tsv
+
+# 1. Create the dedicated User-Assigned Managed Identity for test
+$identity = az identity create `
+  --name $IdentityName `
+  --resource-group $ResourceGroup `
+  --location $Location | ConvertFrom-Json
+
+# 2. Add the GitHub OIDC Federated Credential scoped ONLY to the 'test' environment
+az identity federated-credential create `
+  --name "github-test-deploy" `
+  --identity-name $IdentityName `
+  --resource-group $ResourceGroup `
+  --issuer "https://token.actions.githubusercontent.com" `
+  --subject "repo:AdnanShariqueXoriant@369411022/itt-foundry-iac-poc@1497734474:environment:test" `
+  --audience "api://AzureADTokenExchange"
+
+# 3. Assign Contributor and Azure AI User roles strictly on rg-itt-test
+az role assignment create `
+  --assignee-object-id $identity.principalId `
+  --assignee-principal-type ServicePrincipal `
+  --role "Contributor" `
+  --scope $rgId
+
+az role assignment create `
+  --assignee-object-id $identity.principalId `
+  --assignee-principal-type ServicePrincipal `
+  --role "Foundry User" `
+  --scope $rgId
+
+# 4. Print the 3 values to paste into the GitHub 'test' Environment
+Write-Host "`n--- COPY THESE 3 VALUES INTO GITHUB 'test' ENVIRONMENT SECRETS ---" -ForegroundColor Green
+Write-Host "AZURE_CLIENT_ID       = $($identity.clientId)"
+Write-Host "AZURE_TENANT_ID       = $($identity.tenantId)"
+Write-Host "AZURE_SUBSCRIPTION_ID = $SubscriptionId"
+
+# AZURE_CLIENT_ID       = 121c54eb-53b8-4aef-b1ed-bd9b2525ec17
+# AZURE_TENANT_ID       = 7c10e4ef-1eb3-403a-9af7-c0aae38648ef
+# AZURE_SUBSCRIPTION_ID = 13861d34-77db-4873-b5a2-66af5dcbc679

@@ -1,4 +1,5 @@
 name: Deploy Hosted Agent (HR Policy Assistant)
+run-name: "Deploy Hosted Agent [${{ (github.event_name == 'workflow_dispatch' && inputs.environment) || (contains(github.event.workflow_run.display_title, '[test]') && 'test') || 'development' }}]"
 
 on:
   workflow_run:
@@ -6,24 +7,37 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      environment:
+        description: "Select the target environment"
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+          - test
 
 permissions:
   id-token: write
   contents: read
 
 env:
-  RESOURCE_GROUP: 'rg-itt-dev'
   AGENT_PROJECT_DIR: ./agent
-  AZD_ENV_NAME: development
   AGENT_TEST_PROMPT: "What is our hybrid work policy and how many days of annual PTO does a new hire get?"
 
 jobs:
   deploy-agent:
     name: 1. Deploy Hosted Agent
     runs-on: ubuntu-latest
-    environment: development
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    environment:
+      name: ${{ (github.event_name == 'workflow_dispatch' && inputs.environment) || (contains(github.event.workflow_run.display_title, '[test]') && 'test') || 'development' }}
+    env:
+      AZD_ENV_NAME: ${{ (github.event_name == 'workflow_dispatch' && inputs.environment) || (contains(github.event.workflow_run.display_title, '[test]') && 'test') || 'development' }}
+      RESOURCE_GROUP: ${{ (((github.event_name == 'workflow_dispatch' && inputs.environment == 'test') || (github.event_name == 'workflow_run' && contains(github.event.workflow_run.display_title, '[test]'))) && 'rg-itt-test') || 'rg-itt-dev' }}
     outputs:
+      target_env: ${{ steps.discover.outputs.target_env }}
+      resource_group: ${{ steps.discover.outputs.resource_group }}
       azure_location: ${{ steps.discover.outputs.azure_location }}
       foundry_name: ${{ steps.discover.outputs.foundry_name }}
       project_name: ${{ steps.discover.outputs.project_name }}
@@ -52,6 +66,9 @@ jobs:
         id: discover
         run: |
           set -euo pipefail
+
+          echo "Target Environment:    ${{ env.AZD_ENV_NAME }}"
+          echo "Target Resource Group: ${{ env.RESOURCE_GROUP }}"
 
           LOCATION=$(az group show \
             --name "${{ env.RESOURCE_GROUP }}" \
@@ -89,6 +106,8 @@ jobs:
             exit 1
           fi
 
+          echo "target_env=${{ env.AZD_ENV_NAME }}" >> "$GITHUB_OUTPUT"
+          echo "resource_group=${{ env.RESOURCE_GROUP }}" >> "$GITHUB_OUTPUT"
           echo "azure_location=$LOCATION" >> "$GITHUB_OUTPUT"
           echo "foundry_name=$FOUNDRY_NAME" >> "$GITHUB_OUTPUT"
           echo "project_name=$PROJECT_NAME" >> "$GITHUB_OUTPUT"
@@ -143,8 +162,12 @@ jobs:
   smoke-test:
     name: 2. Smoke-Test Hosted Agent
     runs-on: ubuntu-latest
-    environment: development
     needs: deploy-agent
+    environment:
+      name: ${{ needs.deploy-agent.outputs.target_env }}
+    env:
+      AZD_ENV_NAME: ${{ needs.deploy-agent.outputs.target_env }}
+      RESOURCE_GROUP: ${{ needs.deploy-agent.outputs.resource_group }}
 
     steps:
       - name: Checkout repository
