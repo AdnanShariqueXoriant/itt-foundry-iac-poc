@@ -195,11 +195,25 @@ jobs:
       - name: Invoke & Verify Hosted Agent
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
         run: |
-          set -euo pipefail
-          azd ai agent invoke "$AGENT_TEST_PROMPT" > /tmp/agent-response.txt 2>&1
-          echo "--- Agent Response ---"
+          set -uo pipefail
+          set +e
+          azd ai agent invoke --no-prompt "$AGENT_TEST_PROMPT" > /tmp/agent-response.txt 2>&1
+          EXIT_CODE=$?
+          set -e
+
+          echo "--- Agent Response (exit code: $EXIT_CODE) ---"
           cat /tmp/agent-response.txt
           echo "--- End Agent Response ---"
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "--- Agent Runtime Logs ---"
+            azd ai agent monitor --no-prompt --tail 50 || true
+            echo "--- Agent System Logs ---"
+            azd ai agent monitor --no-prompt --type system --tail 50 || true
+            echo "::error::azd ai agent invoke failed with exit code $EXIT_CODE."
+            exit "$EXIT_CODE"
+          fi
+
           if [ ! -s /tmp/agent-response.txt ]; then
             echo "::error::The agent returned an empty response."
             exit 1
