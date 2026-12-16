@@ -1,8 +1,7 @@
 import os
 from pathlib import Path
 from agent_framework import Agent
-from agent_framework.foundry import FoundryChatClient
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework.foundry import FoundryChatClient, ResponsesHostServer
 from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 
@@ -42,7 +41,7 @@ Rules:
         default_options={"store": False},
     )
 
-    server = ResponsesHostServer(agent)
+    server = ResponsesHostServer(agent=agent)
     server.run()
 
 
