@@ -71,12 +71,13 @@ jobs:
 
       - name: Deploy Bicep Template
         if: steps.check_infra.outputs.should_deploy == 'true'
+        env:
+          FOUNDRY_SUFFIX: ${{ steps.check_infra.outputs.suffix }}
         run: |
           az deployment group create \
             --resource-group "${{ env.RESOURCE_GROUP }}" \
             --template-file "${{ env.CODE_PATH }}main.bicep" \
             --parameters "${{ env.CODE_PATH }}${{ github.event.inputs.environment }}.main.bicepparam" \
-            --parameters suffix="${{ steps.check_infra.outputs.suffix }}" \
             --name "${{ env.DESCRIPTION }}-${{ github.event.inputs.environment }}"
 
       - name: Show Deployment Outputs

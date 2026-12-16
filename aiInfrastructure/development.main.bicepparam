@@ -1,6 +1,7 @@
 using './main.bicep'
 
 param aiFoundryName = 'itt-foundry-dev'
+param suffix = readEnvironmentVariable('FOUNDRY_SUFFIX')
 param location = 'eastus'
 param disableLocalAuth = false
 
