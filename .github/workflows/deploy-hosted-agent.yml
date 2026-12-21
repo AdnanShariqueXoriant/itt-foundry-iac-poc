@@ -1,15 +1,16 @@
 name: Deploy Hosted Agent (HR Policy Assistant)
-run-name: "Deploy Hosted Agent [${{ github.event.workflow_run.head_branch }}]"
 on:
-  workflow_run:
-    workflows: ["Deploy Microsoft Foundry Infrastructure"]
-    types: [completed]
-    branches: [dev, test]
+  workflow_call:
+    inputs:
+      target_environment:
+        description: 'GitHub environment: development or test'
+        required: true
+        type: string
 permissions:
   id-token: write
   contents: read
 concurrency:
-  group: hosted-agent-${{ github.event.workflow_run.head_branch }}
+  group: hosted-agent-${{ inputs.target_environment }}
   cancel-in-progress: false
 env:
   AGENT_PROJECT_DIR: ./agent
@@ -17,12 +18,11 @@ env:
 jobs:
   deploy-agent:
     name: 1. Deploy Hosted Agent
-    if: ${{ github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'dev' || github.event.workflow_run.head_branch == 'test') }}
     runs-on: ubuntu-latest
-    environment: ${{ github.event.workflow_run.head_branch == 'dev' && 'development' || 'test' }}
+    environment: ${{ inputs.target_environment }}
     env:
-      AZD_ENV_NAME: ${{ github.event.workflow_run.head_branch == 'dev' && 'development' || 'test' }}
-      RESOURCE_GROUP: ${{ github.event.workflow_run.head_branch == 'dev' && 'rg-itt-dev' || 'rg-itt-test' }}
+      AZD_ENV_NAME: ${{ inputs.target_environment }}
+      RESOURCE_GROUP: ${{ inputs.target_environment == 'development' && 'rg-itt-dev' || 'rg-itt-test' }}
     outputs:
       target_env: ${{ steps.discover.outputs.target_env }}
       resource_group: ${{ steps.discover.outputs.resource_group }}
@@ -36,8 +36,17 @@ jobs:
       - name: Checkout triggering commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Validate target environment
+        shell: bash
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+        run: |
+          if [[ "$TARGET_ENVIRONMENT" != "development" && "$TARGET_ENVIRONMENT" != "test" ]]; then
+            echo "::error::Unsupported target environment: $TARGET_ENVIRONMENT"
+            exit 1
+          fi
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@v2
       - name: Install azd Foundry extension
@@ -122,7 +131,7 @@ jobs:
       - name: Checkout triggering commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@v2
