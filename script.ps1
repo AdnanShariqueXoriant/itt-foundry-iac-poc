@@ -34,7 +34,7 @@ Write-Host "AZURE_CLIENT_ID:       $($identity.clientId)"
 Write-Host "AZURE_TENANT_ID:       $($identity.tenantId)"
 Write-Host "AZURE_SUBSCRIPTION_ID: $SUBSCRIPTION_ID"
 
-# AZURE_CLIENT_ID:       ca9caa33-2b9d-44ac-bc3d-765ce0199117
+# AZURE_CLIENT_ID:       62b8a2c7-1445-4af2-ad4b-ae5f53474566
 # AZURE_TENANT_ID:       7c10e4ef-1eb3-403a-9af7-c0aae38648ef
 # AZURE_SUBSCRIPTION_ID: 13861d34-77db-4873-b5a2-66af5dcbc679
 

@@ -13,6 +13,10 @@ param openAiDeployments array = []
 @description('Tags to apply to all resources')
 param tags object = {}
 
+param storageAccountPrefix string
+param storageContainers array = []
+param logAnalyticsName string
+
 // 7-character unique suffix derived from the target Resource Group ID
 @description('7-digit suffix passed from GitHub Actions')
 param suffix string
@@ -40,6 +44,30 @@ module foundryProject 'modules/foundryProject.bicep' = {
     foundryResourceName: foundryResource.outputs.name
   }
 }
+
+module storage './modules/storageAccount.bicep' = {
+  name: 'storageDeployment'
+  params: {
+    storageAccountName: toLower('${storageAccountPrefix}${suffix}')
+    location: location
+    containers: storageContainers
+    tags: tags
+  }
+}
+
+module logAnalytics './modules/logAnalytics.bicep' = {
+  name: 'logAnalyticsDeployment'
+  params: {
+    workspaceName: '${logAnalyticsName}-${suffix}'
+    location: location
+    tags: tags
+  }
+}
+
+// --- Add to your output block at the bottom ---
+output storageAccountName string = storage.outputs.storageAccountName
+output storageContainers array = storage.outputs.containerNames
+output logAnalyticsWorkspaceName string = logAnalytics.outputs.workspaceName
 
 output foundryResourceName string = foundryResource.outputs.name
 output foundryEndpoint string = foundryResource.outputs.endpoint

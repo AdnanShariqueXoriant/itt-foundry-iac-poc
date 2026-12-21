@@ -5,6 +5,13 @@ param suffix = readEnvironmentVariable('FOUNDRY_SUFFIX')
 param location = 'eastus'
 param disableLocalAuth = false
 
+param storageAccountPrefix = 'stittest'
+param storageContainers = [
+  'hr-documents'
+  'processed-output'
+]
+param logAnalyticsName = 'log-itt-test'
+
 param openAiDeployments = [
   {
     model: {

@@ -9,12 +9,6 @@ on:
       - 'agent/**'
       - '.github/workflows/deploy-test.yml'
   workflow_dispatch:
-    inputs:
-      force_deploy:
-        description: "Force Bicep deployment even if Foundry already exists"
-        required: false
-        default: false
-        type: boolean
 
 concurrency:
   group: foundry-test
@@ -53,8 +47,8 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      # --- PHASE 1: Infrastructure (Bicep) ---
-      - name: Check existing Foundry infrastructure
+      # --- PHASE 1: Infrastructure Stack (Bicep) ---
+      - name: Resolve Foundry suffix
         id: check_infra
         shell: bash
         run: |
@@ -66,40 +60,34 @@ jobs:
           if [ -z "$EXISTING_FOUNDRY" ]; then
             SUFFIX=$(shuf -i 1000000-9999999 -n 1)
             echo "No Foundry resource in $RESOURCE_GROUP. Generated suffix: $SUFFIX"
-            echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ inputs.force_deploy }}" = "true" ] || [ "${{ vars.FORCE_DEPLOY }}" = "true" ]; then
-            SUFFIX="${EXISTING_FOUNDRY##*-}"
-            echo "Foundry '$EXISTING_FOUNDRY' exists and force deploy enabled. Reusing suffix: $SUFFIX"
-            echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
-            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Existing Foundry: $EXISTING_FOUNDRY; skipping IaC deployment."
-            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            SUFFIX="${EXISTING_FOUNDRY##*-}"
+            echo "Reusing existing suffix '$SUFFIX' from Foundry '$EXISTING_FOUNDRY'."
           fi
+          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
 
       - name: Ensure latest Bicep CLI
-        if: steps.check_infra.outputs.should_deploy == 'true'
         run: az bicep upgrade
 
-      - name: Deploy Bicep Template
-        if: steps.check_infra.outputs.should_deploy == 'true'
+      - name: Deploy Infrastructure Stack (Bicep)
         env:
           FOUNDRY_SUFFIX: ${{ steps.check_infra.outputs.suffix }}
         run: |
-          az deployment group create \
+          az stack group create \
+            --name "${DESCRIPTION}-${TARGET_ENV}" \
             --resource-group "$RESOURCE_GROUP" \
             --template-file "${CODE_PATH}main.bicep" \
             --parameters "${CODE_PATH}${TARGET_ENV}.main.bicepparam" \
-            --name "${DESCRIPTION}-${TARGET_ENV}"
+            --action-on-unmanage deleteResources \
+            --deny-settings-mode none \
+            --yes
 
-      - name: Show Deployment Outputs
-        if: steps.check_infra.outputs.should_deploy == 'true'
+      - name: Show Stack Outputs
         run: |
-          az deployment group show \
+          az stack group show \
             --resource-group "$RESOURCE_GROUP" \
             --name "${DESCRIPTION}-${TARGET_ENV}" \
-            --query properties.outputs
+            --query outputs
 
       # --- PHASE 2: Hosted Agent Deployment (azd) ---
       - name: Install Azure Developer CLI
