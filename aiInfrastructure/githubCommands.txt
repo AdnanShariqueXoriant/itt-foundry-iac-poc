@@ -6,4 +6,5 @@ git push origin main
 2. Click Run workflow -> keep development selected -> click Run workflow.
 3. Wait 2–4 minutes for all steps to turn green. Click Show Deployment Outputs to see the generated Foundry endpoint and project name.
 4. Open Azure Portal > Resource groups > rg-itt-ai-development and verify that your Microsoft Foundry resource, Project, and gpt-4.1 model deployment are live—created with zero manual portal clicks.
+5.
 
