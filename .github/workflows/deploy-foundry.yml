@@ -1,96 +1,83 @@
 name: Deploy Microsoft Foundry Infrastructure
-run-name: "Deploy Microsoft Foundry Infrastructure [${{ inputs.environment }}]"
-
+run-name: "Deploy Microsoft Foundry Infrastructure [${{ github.ref_name }}]"
 on:
-  workflow_dispatch:
-    inputs:
-      environment:
-        description: "Select the environment to deploy"
-        required: true
-        default: development
-        type: choice
-        options:
-          - development
-          - test
-      force_deploy:
-        description: "Force Bicep deployment even if Foundry already exists"
-        required: false
-        default: false
-        type: boolean
-
+  push:
+    branches: [dev, test]
+    paths:
+      - 'aiInfrastructure/**'
+      - 'agent/**'
+      - '.github/workflows/deploy-foundry.yml'
+      - '.github/workflows/deploy-hosted-agent.yml'
 permissions:
   id-token: write
   contents: read
-
+concurrency:
+  group: foundry-infra-${{ github.ref_name }}
+  cancel-in-progress: false
 env:
-  CODE_PATH: 'aiInfrastructure/'
-  DESCRIPTION: 'ai-foundry-infra'
-
+  CODE_PATH: aiInfrastructure/
+  DESCRIPTION: ai-foundry-infra
 jobs:
   deploy:
-    name: Deploy Bicep Template (${{ inputs.environment }})
+    name: Deploy Bicep (${{ github.ref_name }})
     runs-on: ubuntu-latest
-    environment:
-      name: ${{ inputs.environment }}
+    environment: ${{ github.ref_name == 'dev' && 'development' || 'test' }}
     env:
-      RESOURCE_GROUP: ${{ (inputs.environment == 'test' && 'rg-itt-test') || 'rg-itt-dev' }}
-
+      TARGET_ENV: ${{ github.ref_name == 'dev' && 'development' || 'test' }}
+      RESOURCE_GROUP: ${{ github.ref_name == 'dev' && 'rg-itt-dev' || 'rg-itt-test' }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Azure Login (OIDC)
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Check if Foundry infrastructure exists
+      - name: Check existing Foundry infrastructure
         id: check_infra
+        shell: bash
         run: |
           set -euo pipefail
-          echo "Target Environment:    ${{ inputs.environment }}"
-          echo "Target Resource Group: ${{ env.RESOURCE_GROUP }}"
-
           EXISTING_FOUNDRY=$(az cognitiveservices account list \
-            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --resource-group "$RESOURCE_GROUP" \
             --query "[?kind=='AIServices'] | [0].name" -o tsv)
-
           if [ -z "$EXISTING_FOUNDRY" ]; then
             SUFFIX=$(shuf -i 1000000-9999999 -n 1)
-            echo "No Foundry resource found in ${{ env.RESOURCE_GROUP }}. Generated new suffix: $SUFFIX"
             echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ inputs.force_deploy }}" = "true" ]; then
+          elif [ "${{ vars.FORCE_DEPLOY }}" = "true" ]; then
             SUFFIX="${EXISTING_FOUNDRY##*-}"
-            echo "Foundry '$EXISTING_FOUNDRY' exists and force_deploy=true. Reusing suffix: $SUFFIX"
             echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Foundry '$EXISTING_FOUNDRY' already exists in ${{ env.RESOURCE_GROUP }}. Skipping Bicep deployment."
+            echo "Existing Foundry: $EXISTING_FOUNDRY; skipping IaC deployment."
             echo "should_deploy=false" >> "$GITHUB_OUTPUT"
           fi
-
       - name: Ensure latest Bicep CLI
         if: steps.check_infra.outputs.should_deploy == 'true'
         run: az bicep upgrade
-
       - name: Deploy Bicep Template
         if: steps.check_infra.outputs.should_deploy == 'true'
         env:
           FOUNDRY_SUFFIX: ${{ steps.check_infra.outputs.suffix }}
         run: |
           az deployment group create \
-            --resource-group "${{ env.RESOURCE_GROUP }}" \
-            --template-file "${{ env.CODE_PATH }}main.bicep" \
-            --parameters "${{ env.CODE_PATH }}${{ inputs.environment }}.main.bicepparam" \
-            --name "${{ env.DESCRIPTION }}-${{ inputs.environment }}"
-
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file "${CODE_PATH}main.bicep" \
+            --parameters "${CODE_PATH}${TARGET_ENV}.main.bicepparam" \
+            --name "${DESCRIPTION}-${TARGET_ENV}"
       - name: Show Deployment Outputs
         if: steps.check_infra.outputs.should_deploy == 'true'
         run: |
           az deployment group show \
-            --resource-group "${{ env.RESOURCE_GROUP }}" \
-            --name "${{ env.DESCRIPTION }}-${{ inputs.environment }}" \
-            --query "properties.outputs"
+            --resource-group "$RESOURCE_GROUP" \
+            --name "${DESCRIPTION}-${TARGET_ENV}" \
+            --query properties.outputs
+
+  deploy-hosted-agent:
+    name: Deploy Hosted Agent and Smoke Test
+    needs: deploy
+    uses: ./.github/workflows/deploy-hosted-agent.yml
+    with:
+      target_environment: ${{ github.ref_name == 'dev' && 'development' || 'test' }}
+    secrets: inherit
