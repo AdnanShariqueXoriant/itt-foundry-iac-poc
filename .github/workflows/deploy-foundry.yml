@@ -73,3 +73,11 @@ jobs:
             --resource-group "$RESOURCE_GROUP" \
             --name "${DESCRIPTION}-${TARGET_ENV}" \
             --query properties.outputs
+
+  deploy-hosted-agent:
+    name: Deploy Hosted Agent and Smoke Test
+    needs: deploy
+    uses: ./.github/workflows/deploy-hosted-agent.yml
+    with:
+      target_environment: ${{ github.ref_name == 'dev' && 'development' || 'test' }}
+    secrets: inherit
