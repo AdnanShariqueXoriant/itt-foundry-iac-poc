@@ -9,7 +9,7 @@ param storageAccountPrefix = 'stittest'
 param storageContainers = [
   'hr-documents'
   'processed-output'
-  'audit-logs'
+  'agent-logs'
 ]
 param logAnalyticsName = 'log-itt-test'
 
