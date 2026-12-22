@@ -1,0 +1,174 @@
+name: Promote to Test (Gated Release)
+run-name: "Promote to Test [${{ github.ref_name }}]"
+
+on:
+  push:
+    branches: [test]
+    paths:
+      - 'aiInfrastructure/**'
+      - 'agent/**'
+      - '.github/workflows/deploy-test.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: foundry-test
+  cancel-in-progress: false
+
+env:
+  CODE_PATH: aiInfrastructure/
+  DESCRIPTION: ai-foundry-infra
+  AGENT_PROJECT_DIR: ./agent
+  AGENT_TEST_PROMPT: "What is our hybrid work policy and how many days of annual PTO does a new hire get?"
+
+jobs:
+  promote-and-verify:
+    name: Promote Infra, Agent & Smoke Test (test)
+    if: github.ref_name == 'test'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    environment: test
+    env:
+      TARGET_ENV: test
+      AZD_ENV_NAME: test
+      RESOURCE_GROUP: rg-itt-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # --- PHASE 1: Infrastructure Stack (Bicep) ---
+      - name: Resolve Foundry suffix
+        id: check_infra
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXISTING_FOUNDRY=$(az cognitiveservices account list \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "[?kind=='AIServices'] | [0].name" -o tsv)
+
+          if [ -z "$EXISTING_FOUNDRY" ]; then
+            SUFFIX=$(shuf -i 1000000-9999999 -n 1)
+            echo "No Foundry resource in $RESOURCE_GROUP. Generated suffix: $SUFFIX"
+          else
+            SUFFIX="${EXISTING_FOUNDRY##*-}"
+            echo "Reusing existing suffix '$SUFFIX' from Foundry '$EXISTING_FOUNDRY'."
+          fi
+          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure latest Bicep CLI
+        run: az bicep upgrade
+
+      - name: Deploy Infrastructure Stack (Bicep)
+        env:
+          FOUNDRY_SUFFIX: ${{ steps.check_infra.outputs.suffix }}
+        run: |
+          az stack group create \
+            --name "${DESCRIPTION}-${TARGET_ENV}" \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file "${CODE_PATH}main.bicep" \
+            --parameters "${CODE_PATH}${TARGET_ENV}.main.bicepparam" \
+            --action-on-unmanage deleteResources \
+            --deny-settings-mode none \
+            --yes
+
+      - name: Show Stack Outputs
+        run: |
+          az stack group show \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "${DESCRIPTION}-${TARGET_ENV}" \
+            --query outputs
+
+      # --- PHASE 2: Hosted Agent Deployment (azd) ---
+      - name: Install Azure Developer CLI
+        uses: Azure/setup-azd@v2
+
+      - name: Install azd Foundry extension
+        run: azd ext install microsoft.foundry
+
+      - name: Discover Foundry resources dynamically
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCATION=$(az group show --name "$RESOURCE_GROUP" --query location -o tsv)
+          FOUNDRY_NAME=$(az cognitiveservices account list --resource-group "$RESOURCE_GROUP" --query "[?kind=='AIServices'] | [0].name" -o tsv)
+          [ -n "$FOUNDRY_NAME" ] || { echo "::error::No Foundry resource in $RESOURCE_GROUP"; exit 1; }
+
+          PROJECT_ID=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type "Microsoft.CognitiveServices/accounts/projects" --query "[0].id" -o tsv)
+          [ -n "$PROJECT_ID" ] || { echo "::error::No Foundry project in $RESOURCE_GROUP"; exit 1; }
+
+          PROJECT_NAME=$(basename "$PROJECT_ID")
+          PROJECT_ENDPOINT="https://${FOUNDRY_NAME}.services.ai.azure.com/api/projects/${PROJECT_NAME}"
+
+          MODEL_NAME=$(az cognitiveservices account deployment list --name "$FOUNDRY_NAME" --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)
+          [ -n "$MODEL_NAME" ] || { echo "::error::No model deployment in $FOUNDRY_NAME"; exit 1; }
+
+          echo "AZURE_LOCATION=$LOCATION" >> "$GITHUB_ENV"
+          echo "FOUNDRY_PROJECT_ENDPOINT=$PROJECT_ENDPOINT" >> "$GITHUB_ENV"
+          echo "AZURE_AI_PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
+          echo "AZURE_AI_MODEL_DEPLOYMENT_NAME=$MODEL_NAME" >> "$GITHUB_ENV"
+
+          echo "Discovered Endpoint: $PROJECT_ENDPOINT"
+          echo "Discovered Model:    $MODEL_NAME"
+
+      - name: Configure azd authentication & environment
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          azd config set auth.useAzCliAuth true
+          azd config set defaults.subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+          azd env select "$AZD_ENV_NAME" || azd env new "$AZD_ENV_NAME" --no-prompt
+          azd env set AZURE_SUBSCRIPTION_ID "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+          azd env set AZURE_TENANT_ID "${{ secrets.AZURE_TENANT_ID }}"
+          azd env set AZURE_LOCATION "$AZURE_LOCATION"
+          azd env set FOUNDRY_PROJECT_ENDPOINT "$FOUNDRY_PROJECT_ENDPOINT"
+          azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
+          azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "$AZURE_AI_MODEL_DEPLOYMENT_NAME"
+
+      - name: Deploy Hosted Agent
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        run: azd deploy --no-prompt
+
+      # --- PHASE 3: Automated Smoke Test ---
+      - name: Show Hosted Agent Status
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        run: azd ai agent show --no-prompt
+
+      - name: Invoke & Verify Hosted Agent
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          azd ai agent invoke --no-prompt "$AGENT_TEST_PROMPT" > /tmp/agent-response.txt 2>&1
+          EXIT_CODE=$?
+          set -e
+
+          echo "--- Agent Response (exit code: $EXIT_CODE) ---"
+          cat /tmp/agent-response.txt
+          echo "--- End Agent Response ---"
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "--- Agent Runtime Logs ---"
+            azd ai agent monitor --no-prompt --tail 50 || true
+            echo "--- Agent System Logs ---"
+            azd ai agent monitor --no-prompt --type system --tail 50 || true
+            exit "$EXIT_CODE"
+          fi
+
+          if [ ! -s /tmp/agent-response.txt ]; then
+            echo '::error::Agent returned an empty response'
+            exit 1
+          fi
+          echo 'Smoke test passed.'
