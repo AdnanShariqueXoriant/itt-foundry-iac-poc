@@ -9,7 +9,6 @@ param storageAccountPrefix = 'stittdev'
 param storageContainers = [
   'hr-documents'
   'processed-output'
-  'agent-logs'
 ]
 param logAnalyticsName = 'log-itt-dev'
 
