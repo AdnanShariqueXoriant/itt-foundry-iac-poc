@@ -1,4 +1,4 @@
-name: Deploy Dev (Infra + Hosted Agent)
+name: Deploy Dev (Infra + Hosted Agent + Smoke Test)
 run-name: "Deploy Dev [${{ github.ref_name }}]"
 
 on:
@@ -21,6 +21,7 @@ env:
   AGENT_TEST_PROMPT: "What is our hybrid work policy and how many days of annual PTO does a new hire get?"
 
 jobs:
+  # --- JOB 1: Infrastructure Setup (Bicep Deployment Stack) ---
   deploy-infra:
     name: 1. Deploy Foundry Infrastructure (dev)
     if: github.ref_name == 'dev'
@@ -87,9 +88,116 @@ jobs:
             --name "${DESCRIPTION}-${TARGET_ENV}" \
             --query outputs
 
-  deploy-and-test-agent:
-    name: 2. Deploy & Smoke-Test Hosted Agent (dev)
+  # --- JOB 2: Hosted Agent Deployment (azd ZIP remote_build) ---
+  deploy-agent:
+    name: 2. Deploy Hosted Agent (dev)
     needs: deploy-infra
+    if: github.ref_name == 'dev'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    environment: development
+    env:
+      AZD_ENV_NAME: development
+      RESOURCE_GROUP: rg-itt-dev
+    outputs:
+      azure_location: ${{ steps.discover.outputs.azure_location }}
+      foundry_name: ${{ steps.discover.outputs.foundry_name }}
+      project_name: ${{ steps.discover.outputs.project_name }}
+      foundry_project_endpoint: ${{ steps.discover.outputs.foundry_project_endpoint }}
+      azure_ai_model_deployment_name: ${{ steps.discover.outputs.azure_ai_model_deployment_name }}
+      agent_env_lines: ${{ steps.agent_meta.outputs.agent_env_lines }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Azure Developer CLI
+        uses: Azure/setup-azd@v2
+
+      - name: Install azd Foundry extension
+        run: azd ext install microsoft.foundry
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Discover Foundry resources dynamically
+        id: discover
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOCATION=$(az group show --name "$RESOURCE_GROUP" --query location -o tsv)
+          FOUNDRY_NAME=$(az cognitiveservices account list --resource-group "$RESOURCE_GROUP" --query "[?kind=='AIServices'] | [0].name" -o tsv)
+          [ -n "$FOUNDRY_NAME" ] || { echo "::error::No Foundry resource in $RESOURCE_GROUP"; exit 1; }
+
+          PROJECT_ID=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type "Microsoft.CognitiveServices/accounts/projects" --query "[0].id" -o tsv)
+          [ -n "$PROJECT_ID" ] || { echo "::error::No Foundry project in $RESOURCE_GROUP"; exit 1; }
+
+          PROJECT_NAME=$(basename "$PROJECT_ID")
+          PROJECT_ENDPOINT="https://${FOUNDRY_NAME}.services.ai.azure.com/api/projects/${PROJECT_NAME}"
+
+          MODEL_NAME=$(az cognitiveservices account deployment list --name "$FOUNDRY_NAME" --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)
+          [ -n "$MODEL_NAME" ] || { echo "::error::No model deployment in $FOUNDRY_NAME"; exit 1; }
+
+          echo "azure_location=$LOCATION" >> "$GITHUB_OUTPUT"
+          echo "foundry_name=$FOUNDRY_NAME" >> "$GITHUB_OUTPUT"
+          echo "project_name=$PROJECT_NAME" >> "$GITHUB_OUTPUT"
+          echo "foundry_project_endpoint=$PROJECT_ENDPOINT" >> "$GITHUB_OUTPUT"
+          echo "azure_ai_model_deployment_name=$MODEL_NAME" >> "$GITHUB_OUTPUT"
+          echo "AZURE_AI_PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
+
+          echo "Discovered Endpoint: $PROJECT_ENDPOINT"
+          echo "Discovered Model:    $MODEL_NAME"
+
+      - name: Configure azd authentication & environment
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          azd config set auth.useAzCliAuth true
+          azd config set defaults.subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+          azd env select "$AZD_ENV_NAME" || azd env new "$AZD_ENV_NAME" --no-prompt
+          azd env set AZURE_SUBSCRIPTION_ID "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+          azd env set AZURE_TENANT_ID "${{ secrets.AZURE_TENANT_ID }}"
+          azd env set AZURE_LOCATION "${{ steps.discover.outputs.azure_location }}"
+          azd env set FOUNDRY_PROJECT_ENDPOINT "${{ steps.discover.outputs.foundry_project_endpoint }}"
+          azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
+          azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "${{ steps.discover.outputs.azure_ai_model_deployment_name }}"
+
+      - name: Deploy Hosted Agent
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        run: azd deploy --no-prompt
+
+      - name: Capture deployed agent metadata
+        id: agent_meta
+        working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          AGENT_ENV_LINES=$(azd env get-values \
+            | grep -vF "${{ secrets.AZURE_SUBSCRIPTION_ID }}" \
+            | grep -vF "${{ secrets.AZURE_TENANT_ID }}" \
+            | grep -vE '^(AZURE_ENV_NAME|AZURE_LOCATION|FOUNDRY_PROJECT_ENDPOINT|AZURE_AI_PROJECT_ID|AZURE_AI_MODEL_DEPLOYMENT_NAME)=' \
+            || true)
+          echo "Captured deployed agent env values:"
+          echo "$AGENT_ENV_LINES"
+          {
+            echo "agent_env_lines<<AGENT_EOF"
+            echo "$AGENT_ENV_LINES"
+            echo "AGENT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  # --- JOB 3: Automated Smoke Test (Fresh Runner) ---
+  smoke-test:
+    name: 3. Smoke-Test Hosted Agent (dev)
+    needs: deploy-agent
     if: github.ref_name == 'dev'
     runs-on: ubuntu-latest
     permissions:
@@ -119,33 +227,10 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Discover Foundry resources dynamically
-        shell: bash
-        run: |
-          set -euo pipefail
-          LOCATION=$(az group show --name "$RESOURCE_GROUP" --query location -o tsv)
-          FOUNDRY_NAME=$(az cognitiveservices account list --resource-group "$RESOURCE_GROUP" --query "[?kind=='AIServices'] | [0].name" -o tsv)
-          [ -n "$FOUNDRY_NAME" ] || { echo "::error::No Foundry resource in $RESOURCE_GROUP"; exit 1; }
-
-          PROJECT_ID=$(az resource list --resource-group "$RESOURCE_GROUP" --resource-type "Microsoft.CognitiveServices/accounts/projects" --query "[0].id" -o tsv)
-          [ -n "$PROJECT_ID" ] || { echo "::error::No Foundry project in $RESOURCE_GROUP"; exit 1; }
-
-          PROJECT_NAME=$(basename "$PROJECT_ID")
-          PROJECT_ENDPOINT="https://${FOUNDRY_NAME}.services.ai.azure.com/api/projects/${PROJECT_NAME}"
-
-          MODEL_NAME=$(az cognitiveservices account deployment list --name "$FOUNDRY_NAME" --resource-group "$RESOURCE_GROUP" --query "[0].name" -o tsv)
-          [ -n "$MODEL_NAME" ] || { echo "::error::No model deployment in $FOUNDRY_NAME"; exit 1; }
-
-          echo "AZURE_LOCATION=$LOCATION" >> "$GITHUB_ENV"
-          echo "FOUNDRY_PROJECT_ENDPOINT=$PROJECT_ENDPOINT" >> "$GITHUB_ENV"
-          echo "AZURE_AI_PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
-          echo "AZURE_AI_MODEL_DEPLOYMENT_NAME=$MODEL_NAME" >> "$GITHUB_ENV"
-
-          echo "Discovered Endpoint: $PROJECT_ENDPOINT"
-          echo "Discovered Model:    $MODEL_NAME"
-
       - name: Configure azd authentication & environment
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
+        env:
+          AGENT_ENV_LINES: ${{ needs.deploy-agent.outputs.agent_env_lines }}
         shell: bash
         run: |
           set -euo pipefail
@@ -154,14 +239,16 @@ jobs:
           azd env select "$AZD_ENV_NAME" || azd env new "$AZD_ENV_NAME" --no-prompt
           azd env set AZURE_SUBSCRIPTION_ID "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
           azd env set AZURE_TENANT_ID "${{ secrets.AZURE_TENANT_ID }}"
-          azd env set AZURE_LOCATION "$AZURE_LOCATION"
-          azd env set FOUNDRY_PROJECT_ENDPOINT "$FOUNDRY_PROJECT_ENDPOINT"
-          azd env set AZURE_AI_PROJECT_ID "$AZURE_AI_PROJECT_ID"
-          azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "$AZURE_AI_MODEL_DEPLOYMENT_NAME"
-
-      - name: Deploy Hosted Agent
-        working-directory: ${{ env.AGENT_PROJECT_DIR }}
-        run: azd deploy --no-prompt
+          azd env set AZURE_LOCATION "${{ needs.deploy-agent.outputs.azure_location }}"
+          azd env set FOUNDRY_PROJECT_ENDPOINT "${{ needs.deploy-agent.outputs.foundry_project_endpoint }}"
+          azd env set AZURE_AI_PROJECT_ID "/subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourceGroups/${{ env.RESOURCE_GROUP }}/providers/Microsoft.CognitiveServices/accounts/${{ needs.deploy-agent.outputs.foundry_name }}/projects/${{ needs.deploy-agent.outputs.project_name }}"
+          azd env set AZURE_AI_MODEL_DEPLOYMENT_NAME "${{ needs.deploy-agent.outputs.azure_ai_model_deployment_name }}"
+          while IFS='=' read -r key val; do
+            [ -z "$key" ] && continue
+            val="${val%\"}"
+            val="${val#\"}"
+            azd env set "$key" "$val"
+          done <<< "$AGENT_ENV_LINES"
 
       - name: Show Hosted Agent Status
         working-directory: ${{ env.AGENT_PROJECT_DIR }}
